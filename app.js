@@ -11,16 +11,18 @@
   const $$ = s => Array.from(document.querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const DAYK = ['일', '월', '화', '수', '목', '금', '토'];
-  const ICON = { food: '🍱', cafe: '☕', bakery: '🍞', shop: '🛍', sight: '⛩', market: '🏮', hotel: '🏨' };
-  const COLOR = { food: '#c0392b', cafe: '#27804c', bakery: '#e67e22', shop: '#8e44ad', sight: '#2c3e50', market: '#d35400', hotel: '#f1c40f' };
+  const ICON = { util: '🚻', food: '🍱', cafe: '☕', bakery: '🍞', shop: '🛍', sight: '⛩', market: '🏮', hotel: '🏨' };
+  const COLOR = { util: '#16a085', food: '#c0392b', cafe: '#27804c', bakery: '#e67e22', shop: '#8e44ad', sight: '#2c3e50', market: '#d35400', hotel: '#f1c40f' };
   // 세분류(음식점·카페 세부 종류): [이모티콘, 이름] / 목록에서 보여주는 순서
   const SUB = { sushi: ['🍣', '초밥·해산물'], teishoku: ['🍱', '정식·덮밥'], noodle: ['🍜', '라멘·우동'], yaki: ['🥩', '야키니쿠'], bar: ['🍺', '이자카야·술집'],
-    etc: ['🍛', '카레·양식·중화'], take: ['🥡', '포장·판매'], cafe: ['☕', '카페'], bread: ['🍞', '빵·도넛'], sweets: ['🍡', '화과자·과자'] };
-  const SUB_ORDER = { food: ['sushi', 'teishoku', 'noodle', 'yaki', 'bar', 'etc', 'take'], cafe: ['cafe', 'bread', 'sweets'] };
+    etc: ['🍛', '카레·양식·중화'], take: ['🥡', '포장·판매'], cafe: ['☕', '카페'], bread: ['🍞', '빵·도넛'], sweets: ['🍡', '화과자·과자'],
+    wc: ['🚻', '화장실'], bike: ['🚲', '자전거 대여'], atm: ['🏧', 'ATM·우체국'], info: ['ℹ️', '관광안내'] };
+  const SUB_ORDER = { food: ['sushi', 'teishoku', 'noodle', 'yaki', 'bar', 'etc', 'take'], cafe: ['cafe', 'bread', 'sweets'], util: ['wc', 'bike', 'atm', 'info'] };
   const iconOf = it => (SUB[it.sub] || [])[0] || ICON[it.type] || '📍';
   const SRC_ICON = { '구글 고평점': '⭐', '카페 추천': '📝' };
   const CITIES = Object.keys(D.hotels);
-  const hotelOf = c => D.hotels[c] || D.hotels[CITIES[0]];   // 지역별 거리 기준점 (숙소 또는 항구·역)
+  const ZONES = D.zones || {};   // 지역 안의 좁은 범위 (예: 히타카츠 = 항구에서 6.5km 안, 자전거·도보권)
+  const hotelOf = c => D.hotels[c] || (ZONES[c] && D.hotels[ZONES[c].city]) || D.hotels[CITIES[0]];   // 지역별 거리 기준점 (숙소 또는 항구·역)
   const hWord = h => (h.icon || (h.ref ? '📍' : '🏨')) + ' ' + (h.short || h.name);
 
   // ---------- 저장 ----------
@@ -28,7 +30,7 @@
     get(k, d) { try { return JSON.parse(localStorage.getItem('jp_' + k)) ?? d; } catch (e) { return d; } },
     set(k, v) { localStorage.setItem('jp_' + k, JSON.stringify(v)); }
   };
-  const S = Object.assign({ city: '전체', type: 'all', openOnly: true, when: 'now', locOn: true, alertOn: false, radius: 300,
+  const S = Object.assign({ city: Object.keys(window.TRIP_DATA.zones || {})[0] || '전체', type: 'all', openOnly: true, when: 'now', locOn: true, alertOn: false, radius: 300,
     atypes: ['food', 'cafe', 'shop', 'sight'], wakeOn: false, zoom: 1, mapType: 'osm', poiOn: true, sort: 'dist', flt: [] }, LS.get('settings', {}));
   const saveS = () => LS.set('settings', S);
   let fav = new Set(LS.get('fav', []));
@@ -123,7 +125,7 @@
 
   // ---------- 필터 ----------
   function typeMatch(it, t) {
-    if (t === 'all') return it.type !== 'hotel';
+    if (t === 'all') return it.type !== 'hotel' && it.type !== 'util';   // 화장실·ATM 등은 '🚻 편의' 버튼에서만
     if (t === 'sight') return it.type === 'sight' || it.type === 'market';
     if (t === 'cafe') return it.type === 'cafe' || it.type === 'bakery';
     if (t === 'fav') return fav.has(it.id);
@@ -156,6 +158,12 @@
     const L = baseList();
     return (noFlt ? L : L.filter(x => fltMatch(x.it))).sort(sorter);
   }
+  // 고른 지역에 들어가는지 (범위 버튼이면 기준점에서 거리로)
+  function inCity(it) {
+    if (S.city === '전체' || it.city === S.city) return true;
+    const z = ZONES[S.city];
+    return !!z && it.city === z.city && km(hotelOf(it.city), it) <= z.r;
+  }
   function baseList() {
     const t = twNow(), W = qWords();
     // 검색할 때는 도시·종류·영업 여부와 상관없이 전체에서 찾음 (단어를 여러 개 넣으면 모두 들어간 곳)
@@ -164,9 +172,9 @@
         .filter(it => { const h = normQ([it.name, it.zh, it.cuisine, it.cat, it.city, it.area, it.addr, (SUB[it.sub] || [])[1]].join(' ')); return W.every(w => h.includes(w)); })
         .map(it => ({ it, oi: openInfo(it, t), d: km(refPoint(it).p, it) }));
     }
-    return ITEMS.filter(it => (S.city === '전체' || it.city === S.city) && typeMatch(it, S.type))
+    return ITEMS.filter(it => inCity(it) && typeMatch(it, S.type))
       .map(it => ({ it, oi: openInfo(it, t), d: km(refPoint(it).p, it) }))
-      .filter(x => S.type === 'fav' || !S.openOnly || x.oi.st === 'open' || x.oi.st === 'closing' || (x.oi.st === 'unknown' && (x.it.type === 'sight' || x.it.type === 'market')));
+      .filter(x => S.type === 'fav' || !S.openOnly || x.oi.st === 'open' || x.oi.st === 'closing' || (x.oi.st === 'unknown' && (x.it.type === 'sight' || x.it.type === 'market' || x.it.type === 'util')));
   }
   function sortBtn() {
     const n = (S.flt || []).length, on = n || S.sort !== 'dist';
@@ -196,7 +204,7 @@
   }
   // 거리 기준 안내: [짧은 문구, 눌렀을 때 설명]
   // 지역마다 기준점 (대마도는 숙소가 없어서 히타카츠항 국제터미널)
-  const refWord = () => S.city !== '전체' && D.hotels[S.city] ? hWord(D.hotels[S.city]) : (CITIES.length === 1 ? hWord(D.hotels[CITIES[0]]) : '🏨 지역별 기준점');
+  const refWord = () => S.city !== '전체' && (D.hotels[S.city] || ZONES[S.city]) ? hWord(hotelOf(S.city)) : (CITIES.length === 1 ? hWord(D.hotels[CITIES[0]]) : '🏨 지역별 기준점');
   const refAll = () => CITIES.map(c => `${c}는 ${D.hotels[c].name}`).join(', ');
   function refText() {
     if (tripPos()) return ['📍 내 위치에서 거리', '지금 내 위치에서 가게까지 거리예요. 가까운 순으로 보여줘요.'];
@@ -227,7 +235,7 @@
     if (!subMap.has(subCur)) subCur = ord[0];
     btn.innerHTML = subLabel(subCur);
     btn.classList.remove('hidden');
-    $('#subMenu .subbox').innerHTML = `<div class="subhd">${S.type === 'food' ? '🍜 음식' : '☕ 카페·빵집'} 세부 종류 <small>(누르면 그 종류로 이동)</small></div>`
+    $('#subMenu .subbox').innerHTML = `<div class="subhd">${S.type === 'food' ? '🍱 음식' : S.type === 'util' ? '🚻 편의' : '☕ 카페·빵집'} 세부 종류 <small>(누르면 그 종류로 이동)</small></div>`
       + ord.map(k => `<button data-jump="sub-${subMap.get(k).tag}${k}" data-sub="${k}"><span>${SUB[k][0]} ${SUB[k][1]}</span><b>${subMap.get(k).n}곳</b></button>`).join('')
       + '<button class="subclose" data-subclose>닫기</button>';
   }
@@ -466,7 +474,7 @@
     const it = BY_ID[id]; if (!it) return;
     focusId = id;
     if (qWords().length) { $('#q').value = ''; $('#q').classList.add('hidden'); }   // 검색 중이면 풀어서 주변 가게가 보이게
-    if (S.city !== '전체' && S.city !== it.city) { S.city = it.city; saveS(); $$('#citySeg button').forEach(x => x.classList.toggle('on', x.dataset.city === S.city)); }
+    if (!inCity(it)) { S.city = it.city; saveS(); $$('#citySeg button').forEach(x => x.classList.toggle('on', x.dataset.city === S.city)); }
     showTab('map');
     setTimeout(() => { setView(it.lat, it.lng, 16); openFocus(); }, 350);
     toast(S.openOnly ? '주변의 영업 중인 가게도 함께 보여요 (‘영업 중만’ 끄면 전체)' : '주변 가게도 함께 보여요 (영업 여부 상관없이 전체)');
@@ -480,7 +488,7 @@
   // 지도 첫 중심: 내 위치(여행 지역에 있을 때) → 고른 지역 기준점 → 첫 지역
   function centerOf() {
     const p = tripPos();
-    if (p && (S.city === '전체' || km(p, hotelOf(S.city)) < 60)) return p;
+    if (p && (S.city === '전체' || km(p, hotelOf(S.city)) < (ZONES[S.city] ? ZONES[S.city].r : 60))) return p;
     return hotelOf(S.city);
   }
   // 구글 지도 키: 이 휴대폰에만 저장 (공개 소스에는 없음)
@@ -630,6 +638,7 @@
   $('#mapSwitch').addEventListener('click', () => useMap(cur === 'osm' ? 'google' : 'osm'));
   function centerCity() {
     const m = E[cur].map; if (!m) return;
+    if (ZONES[S.city]) { const h = hotelOf(S.city); setView(h.lat, h.lng, 14); return; }
     const pts = filtered().map(x => [x.it.lat, x.it.lng]);
     if (!pts.length) return;
     if (cur === 'google') { const b = new google.maps.LatLngBounds(); pts.forEach(p => b.extend({ lat: p[0], lng: p[1] })); m.fitBounds(b, 30); }
@@ -829,7 +838,7 @@
   let infoLoaded = false;
   function loadInfo() {
     if (infoLoaded) return;
-    fetch('info.html?v=202611301950').then(r => r.text()).then(h => { $('#info').innerHTML = h; infoLoaded = true; })
+    fetch('info.html?v=202612022248').then(r => r.text()).then(h => { $('#info').innerHTML = h; infoLoaded = true; })
       .catch(() => { $('#info').innerHTML = '정보를 불러오지 못했어요. 인터넷 연결 후 다시 열어 주세요.'; });
   }
 
